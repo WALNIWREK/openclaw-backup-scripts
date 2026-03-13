@@ -1,63 +1,59 @@
-# OpenClaw Backup Scripts
+# OpenClaw Backup Script
 
-备份脚本用于保存 OpenClaw 的所有配置和工作空间数据。
+OpenClaw 完整备份脚本，备份所有重要配置、数据、workspace和自定义脚本。
 
-## 脚本列表
+## 功能
 
-### 1. backup-openclaw-enhanced (推荐)
-增强版备份脚本，备份内容包括：
-- OpenClaw 配置 (`~/.openclaw/`)
-- 工作空间 (`~/openclaw/workspace`)
-- QMD 搜索工具
-- Beads 问题跟踪器
-- 记忆系统
-- 工具和脚本
+备份内容包括：
+- OpenClaw 主配置文件 (`openclaw.json`)
+- 所有配置文件备份
+- Workspace (主 workspace + 群组 workspace)
+- Agents 数据
+- 自定义脚本
 - Cron 任务配置
+- QMD 搜索工具配置
+- Beads 问题跟踪器数据
 
-**用法:**
+## 用法
+
 ```bash
-# 默认备份到 /home/node/backup
-backup-openclaw-enhanced
-
-# 指定备份目录
-backup-openclaw-enhanced -d /path/to/backup
-
-# 创建压缩包
-backup-openclaw-enhanced -c
-
-# 完整备份（包括大文件）
-backup-openclaw-enhanced -f
+# 默认备份到 /root/.openclaw/backup
+backup-openclaw.sh
 
 # 查看帮助
-backup-openclaw-enhanced -h
-```
+backup-openclaw.sh -h
 
-### 2. backup-openclaw
-基础版备份脚本。
+# 指定备份目录
+backup-openclaw.sh -d /path/to/backup
+```
 
 ## 安装
 
 ```bash
-sudo cp backup-openclaw-enhanced /usr/local/bin/
-sudo chmod +x /usr/local/bin/backup-openclaw-enhanced
+sudo cp backup-openclaw.sh /usr/local/bin/
+sudo chmod +x /usr/local/bin/backup-openclaw.sh
+```
+
+## 备份输出
+
+备份将保存在: `/root/.openclaw/backup/full_YYYYMMDD_HHMMSS/`
+
+目录结构:
+```
+full_YYYYMMDD_HHMMSS/
+├── config/          # 配置文件
+├── workspaces/      # 工作空间
+│   ├── main/       # 主 workspace
+│   └── group-*/    # 群组 workspaces
+├── agents/         # Agent 数据
+└── custom/         # 自定义脚本
 ```
 
 ## 自动化备份 (Cron)
 
 每天凌晨 3 点自动备份:
 ```bash
-0 3 * * * /usr/local/bin/backup-openclaw-enhanced -d /home/node/backup -q
-```
-
-## 恢复
-
-从备份恢复:
-```bash
-# 解压备份（如果使用压缩）
-tar -xzf backup-openclaw-*.tar.gz -C /
-
-# 恢复配置
-cp -r backup/config/* ~/.openclaw/
+0 3 * * * /usr/local/bin/backup-openclaw.sh
 ```
 
 ## License
