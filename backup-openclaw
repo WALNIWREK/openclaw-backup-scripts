@@ -1,0 +1,148 @@
+#!/bin/bash
+
+# OpenClaw自动备份脚本
+# 用法: backup-openclaw [选项]
+# 选项:
+#   -d, --dir <目录>    指定备份目录 (默认: /home/node/backup)
+#   -c, --compress      创建压缩包
+#   -q, --quiet         安静模式
+#   -h, --help          显示帮助
+
+set -e
+
+# 默认参数
+BACKUP_BASE="/home/node/backup"
+COMPRESS=false
+QUIET=false
+
+# 解析参数
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        -d|--dir)
+            BACKUP_BASE="$2"
+            shift 2
+            ;;
+        -c|--compress)
+            COMPRESS=true
+            shift
+            ;;
+        -q|--quiet)
+            QUIET=true
+            shift
+            ;;
+        -h|--help)
+            echo "OpenClaw备份脚本"
+            echo "用法: $0 [选项]"
+            echo "选项:"
+            echo "  -d, --dir <目录>    指定备份目录 (默认: /home/node/backup)"
+            echo "  -c, --compress      创建压缩包"
+            echo "  -q, --quiet         安静模式"
+            echo "  -h, --help          显示帮助"
+            exit 0
+            ;;
+        *)
+            echo "未知选项: $1"
+            exit 1
+            ;;
+    esac
+done
+
+# 创建备份目录
+TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+BACKUP_DIR="$BACKUP_BASE/openclaw_$TIMESTAMP"
+mkdir -p "$BACKUP_DIR"
+
+log() {
+    if [ "$QUIET" = false ]; then
+        echo "$1"
+    fi
+}
+
+log "🚀 开始备份OpenClaw..."
+log "备份目录: $BACKUP_DIR"
+
+# 1. 备份配置文件
+log "备份配置文件..."
+cp -r /root/.openclaw "$BACKUP_DIR/" 2>/dev/null || log "⚠️  配置文件备份失败"
+
+# 2. 备份工作空间
+log "备份工作空间..."
+cp -r /home/node/.openclaw/workspace "$BACKUP_DIR/workspace" 2>/dev/null || log "⚠️  工作空间备份失败"
+
+# 3. 备份系统服务
+log "备份系统服务..."
+cp /etc/systemd/system/openclaw.service "$BACKUP_DIR/" 2>/dev/null || log "⚠️  系统服务备份失败"
+cp /etc/default/openclaw "$BACKUP_DIR/" 2>/dev/null || log "⚠️  环境文件备份失败"
+
+# 4. 备份Cloudflare配置
+log "备份Cloudflare配置..."
+mkdir -p "$BACKUP_DIR/cloudflare"
+cp -r /root/.cloudflared "$BACKUP_DIR/cloudflare/" 2>/dev/null || log "⚠️  Cloudflare配置备份失败"
+
+# 5. 创建备份清单
+log "创建备份清单..."
+cat > "$BACKUP_DIR/backup_info.txt" << EOF
+OpenClaw备份信息
+================
+备份时间: $(date)
+备份目录: $BACKUP_DIR
+OpenClaw版本: $(openclaw --version 2>/dev/null || echo "未知")
+系统: $(uname -a)
+
+备份内容:
+- 配置文件: /root/.openclaw/
+- 工作空间: /home/node/.openclaw/workspace/
+- 系统服务: /etc/systemd/system/openclaw.service
+- Cloudflare: /root/.cloudflared/
+
+文件统计:
+$(du -sh "$BACKUP_DIR"/* 2>/dev/null || echo "无法统计")
+EOF
+
+# 6. 创建恢复脚本
+log "创建恢复脚本..."
+cat > "$BACKUP_DIR/restore.sh" << 'EOF'
+#!/bin/bash
+# 快速恢复脚本
+BACKUP_DIR="$(cd "$(dirname "$0")" && pwd)"
+echo "从 $BACKUP_DIR 恢复OpenClaw..."
+cp -r "$BACKUP_DIR/.openclaw" /root/ 2>/dev/null
+cp -r "$BACKUP_DIR/workspace" /home/node/.openclaw/ 2>/dev/null
+cp "$BACKUP_DIR/openclaw.service" /etc/systemd/system/ 2>/dev/null
+cp "$BACKUP_DIR/openclaw" /etc/default/ 2>/dev/null
+systemctl daemon-reload
+systemctl restart openclaw
+echo "恢复完成！"
+EOF
+chmod +x "$BACKUP_DIR/restore.sh"
+
+# 7. 压缩备份（如果启用）
+if [ "$COMPRESS" = true ]; then
+    log "创建压缩包..."
+    cd "$BACKUP_BASE"
+    tar -czf "openclaw_backup_$TIMESTAMP.tar.gz" "openclaw_$TIMESTAMP"
+    COMPRESSED_SIZE=$(du -h "openclaw_backup_$TIMESTAMP.tar.gz" | cut -f1)
+    log "✅ 压缩包已创建: openclaw_backup_$TIMESTAMP.tar.gz ($COMPRESSED_SIZE)"
+    
+    # 清理原始目录
+    rm -rf "$BACKUP_DIR"
+    BACKUP_DIR="openclaw_backup_$TIMESTAMP.tar.gz"
+fi
+
+# 8. 清理旧备份（保留最近7天）
+log "清理旧备份..."
+find "$BACKUP_BASE" -name "openclaw_*" -type d -mtime +7 -exec rm -rf {} \; 2>/dev/null || true
+find "$BACKUP_BASE" -name "openclaw_backup_*.tar.gz" -type f -mtime +7 -delete 2>/dev/null || true
+
+log "🎉 OpenClaw备份完成！"
+log "备份位置: $BACKUP_DIR"
+log ""
+log "🔧 恢复命令:"
+log "    cd $BACKUP_BASE && ./restore.sh"
+log ""
+log "📊 备份统计:"
+if [ "$COMPRESS" = false ]; then
+    du -sh "$BACKUP_DIR"
+else
+    ls -lh "$BACKUP_BASE/openclaw_backup_$TIMESTAMP.tar.gz"
+fi

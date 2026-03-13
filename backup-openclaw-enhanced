@@ -1,0 +1,294 @@
+#!/bin/bash
+
+# OpenClaw增强版备份脚本
+# 备份所有组件：配置、工作空间、工具、服务等
+# 用法: backup-openclaw-enhanced [选项]
+# 选项:
+#   -d, --dir <目录>    指定备份目录 (默认: /home/node/backup)
+#   -c, --compress      创建压缩包
+#   -q, --quiet         安静模式
+#   -f, --full          完整备份（包括大文件）
+#   -h, --help          显示帮助
+
+set -e
+
+# 默认参数
+BACKUP_BASE="/home/node/backup"
+COMPRESS=false
+QUIET=false
+FULL_BACKUP=false
+
+# 解析参数
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        -d|--dir)
+            BACKUP_BASE="$2"
+            shift 2
+            ;;
+        -c|--compress)
+            COMPRESS=true
+            shift
+            ;;
+        -q|--quiet)
+            QUIET=true
+            shift
+            ;;
+        -f|--full)
+            FULL_BACKUP=true
+            shift
+            ;;
+        -h|--help)
+            echo "OpenClaw增强版备份脚本"
+            echo "备份所有组件：配置、工作空间、工具、服务、QMD、beads等"
+            echo "用法: $0 [选项]"
+            echo "选项:"
+            echo "  -d, --dir <目录>    指定备份目录 (默认: /home/node/backup)"
+            echo "  -c, --compress      创建压缩包"
+            echo "  -q, --quiet         安静模式"
+            echo "  -f, --full          完整备份（包括大文件如QMD索引）"
+            echo "  -h, --help          显示帮助"
+            exit 0
+            ;;
+        *)
+            echo "未知选项: $1"
+            exit 1
+            ;;
+    esac
+done
+
+# 创建备份目录
+TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+BACKUP_DIR="$BACKUP_BASE/openclaw_full_$TIMESTAMP"
+mkdir -p "$BACKUP_DIR"
+
+log() {
+    if [ "$QUIET" = false ]; then
+        echo "$1"
+    fi
+}
+
+log "🚀 开始OpenClaw完整备份..."
+log "备份目录: $BACKUP_DIR"
+log "完整备份模式: $FULL_BACKUP"
+
+# ==================== 1. 核心配置备份 ====================
+log "📁 备份核心配置..."
+mkdir -p "$BACKUP_DIR/config"
+
+# 1.1 OpenClaw主配置
+cp -r /root/.openclaw "$BACKUP_DIR/config/" 2>/dev/null || log "⚠️  OpenClaw配置备份失败"
+
+# 1.2 工作空间配置
+mkdir -p "$BACKUP_DIR/workspace"
+cp -r /home/node/.openclaw/workspace "$BACKUP_DIR/workspace" 2>/dev/null || log "⚠️  工作空间备份失败"
+
+# ==================== 2. 工具和脚本备份 ====================
+log "🔧 备份工具和脚本..."
+mkdir -p "$BACKUP_DIR/tools"
+
+# 2.1 进程管理脚本
+cp /usr/local/bin/openclaw-proc "$BACKUP_DIR/tools/" 2>/dev/null || log "⚠️  进程管理脚本备份失败"
+
+# 2.2 管理脚本
+cp /usr/local/bin/openclaw-manage "$BACKUP_DIR/tools/" 2>/dev/null || log "⚠️  管理脚本备份失败"
+
+# 2.3 原始备份脚本
+cp /usr/local/bin/backup-openclaw "$BACKUP_DIR/tools/" 2>/dev/null || log "⚠️  原始备份脚本备份失败"
+
+# ==================== 3. 系统配置备份 ====================
+log "⚙️ 备份系统配置..."
+mkdir -p "$BACKUP_DIR/system"
+
+# 3.1 服务配置（包括已移除的）
+cp /etc/systemd/system/openclaw.service "$BACKUP_DIR/system/" 2>/dev/null || log "⚠️  openclaw.service备份失败"
+cp /etc/systemd/system/openclaw-gateway.service "$BACKUP_DIR/system/" 2>/dev/null || log "⚠️  openclaw-gateway.service备份失败"
+
+# 3.2 开机自启动
+cp /etc/rc.local "$BACKUP_DIR/system/" 2>/dev/null || log "⚠️  rc.local备份失败"
+
+# 3.3 Cloudflare配置
+mkdir -p "$BACKUP_DIR/system/cloudflare"
+cp -r /root/.cloudflared "$BACKUP_DIR/system/cloudflare/" 2>/dev/null || log "⚠️  Cloudflare配置备份失败"
+
+# ==================== 4. 数据备份 ====================
+log "💾 备份数据..."
+
+# 4.1 beads项目数据
+if [ -d "/home/node/.openclaw/workspace/.beads" ]; then
+    mkdir -p "$BACKUP_DIR/data/beads"
+    cp -r /home/node/.openclaw/workspace/.beads "$BACKUP_DIR/data/beads/" 2>/dev/null || log "⚠️  beads数据备份失败"
+fi
+
+# 4.2 cron任务配置
+if [ -d "/root/.openclaw/cron" ]; then
+    mkdir -p "$BACKUP_DIR/data/cron"
+    cp -r /root/.openclaw/cron "$BACKUP_DIR/data/cron/" 2>/dev/null || log "⚠️  cron配置备份失败"
+fi
+
+# 4.3 QMD搜索数据（可选，可能较大）
+if [ "$FULL_BACKUP" = true ]; then
+    log "🔍 备份QMD搜索数据（完整模式）..."
+    mkdir -p "$BACKUP_DIR/data/qmd"
+    # 备份QMD配置和索引
+    /usr/bin/qmd collection list 2>/dev/null > "$BACKUP_DIR/data/qmd/collections.txt" || true
+    cp -r /root/.local/share/qmd "$BACKUP_DIR/data/qmd/" 2>/dev/null || log "⚠️  QMD数据备份失败"
+else
+    log "🔍 跳过QMD搜索数据备份（使用 -f 启用完整备份）"
+fi
+
+# ==================== 5. 状态快照 ====================
+log "📊 创建系统状态快照..."
+mkdir -p "$BACKUP_DIR/snapshot"
+
+# 5.1 进程状态
+ps aux | grep -E "openclaw|gateway" | grep -v grep > "$BACKUP_DIR/snapshot/processes.txt" 2>/dev/null || true
+
+# 5.2 网络监听
+netstat -tlnp 2>/dev/null | grep :18789 > "$BACKUP_DIR/snapshot/network.txt" 2>/dev/null || true
+
+# 5.3 服务状态
+systemctl list-units --all | grep -i openclaw > "$BACKUP_DIR/snapshot/services.txt" 2>/dev/null || true
+
+# 5.4 工具版本
+{
+    echo "=== 工具版本 ==="
+    echo "OpenClaw: $(openclaw --version 2>/dev/null || echo '未知')"
+    echo "QMD: $(/usr/bin/qmd --version 2>/dev/null || echo '未知')"
+    echo "bd: $(bd --version 2>/dev/null || echo '未知')"
+    echo "系统: $(uname -a)"
+} > "$BACKUP_DIR/snapshot/versions.txt"
+
+# ==================== 6. 创建备份清单 ====================
+log "📋 创建备份清单..."
+cat > "$BACKUP_DIR/backup_info.txt" << EOF
+OpenClaw完整备份信息
+====================
+备份时间: $(date)
+备份目录: $BACKUP_DIR
+备份模式: $( [ "$FULL_BACKUP" = true ] && echo "完整" || echo "标准" )
+OpenClaw版本: $(openclaw --version 2>/dev/null || echo "未知")
+
+备份内容概览:
+1. 核心配置
+   - /root/.openclaw/ (主配置)
+   - /home/node/.openclaw/workspace/ (工作空间)
+
+2. 工具和脚本
+   - openclaw-proc (进程管理)
+   - openclaw-manage (管理脚本)
+   - backup-openclaw (原始备份脚本)
+
+3. 系统配置
+   - systemd服务配置
+   - rc.local (开机自启动)
+   - Cloudflare配置
+
+4. 数据
+   - beads项目数据
+   - cron任务配置
+   - $( [ "$FULL_BACKUP" = true ] && echo "QMD搜索数据" || echo "QMD搜索数据（未包含，使用-f启用）" )
+
+5. 状态快照
+   - 进程状态
+   - 网络监听
+   - 服务状态
+   - 工具版本
+
+文件统计:
+$(du -sh "$BACKUP_DIR"/* 2>/dev/null | while read line; do echo "  $line"; done || echo "无法统计")
+EOF
+
+# ==================== 7. 创建智能恢复脚本 ====================
+log "🔧 创建智能恢复脚本..."
+cat > "$BACKUP_DIR/restore_enhanced.sh" << 'EOF'
+#!/bin/bash
+# OpenClaw智能恢复脚本
+BACKUP_DIR="$(cd "$(dirname "$0")" && pwd)"
+echo "🔧 从 $BACKUP_DIR 恢复OpenClaw..."
+
+# 1. 恢复核心配置
+echo "恢复核心配置..."
+cp -r "$BACKUP_DIR/config/.openclaw" /root/ 2>/dev/null || echo "⚠️  配置恢复失败"
+cp -r "$BACKUP_DIR/workspace/workspace" /home/node/.openclaw/ 2>/dev/null || echo "⚠️  工作空间恢复失败"
+
+# 2. 恢复工具和脚本
+echo "恢复工具和脚本..."
+cp "$BACKUP_DIR/tools/openclaw-proc" /usr/local/bin/ 2>/dev/null && chmod +x /usr/local/bin/openclaw-proc || echo "⚠️  进程管理脚本恢复失败"
+cp "$BACKUP_DIR/tools/openclaw-manage" /usr/local/bin/ 2>/dev/null && chmod +x /usr/local/bin/openclaw-manage || echo "⚠️  管理脚本恢复失败"
+cp "$BACKUP_DIR/tools/backup-openclaw" /usr/local/bin/ 2>/dev/null && chmod +x /usr/local/bin/backup-openclaw || echo "⚠️  备份脚本恢复失败"
+
+# 3. 恢复系统配置
+echo "恢复系统配置..."
+cp "$BACKUP_DIR/system/openclaw.service" /etc/systemd/system/ 2>/dev/null || echo "⚠️  服务配置恢复失败"
+cp "$BACKUP_DIR/system/rc.local" /etc/ 2>/dev/null && chmod +x /etc/rc.local || echo "⚠️  开机自启动恢复失败"
+
+# 4. 恢复数据
+echo "恢复数据..."
+if [ -d "$BACKUP_DIR/data/beads/.beads" ]; then
+    cp -r "$BACKUP_DIR/data/beads/.beads" /home/node/.openclaw/workspace/ 2>/dev/null || echo "⚠️  beads数据恢复失败"
+fi
+
+if [ -d "$BACKUP_DIR/data/cron/cron" ]; then
+    cp -r "$BACKUP_DIR/data/cron/cron" /root/.openclaw/ 2>/dev/null || echo "⚠️  cron配置恢复失败"
+fi
+
+# 5. 重新加载系统配置
+echo "重新加载系统配置..."
+systemctl daemon-reload 2>/dev/null || true
+
+# 6. 启动网关（使用进程管理）
+echo "启动OpenClaw网关..."
+if [ -x /usr/local/bin/openclaw-proc ]; then
+    /usr/local/bin/openclaw-proc restart
+else
+    echo "⚠️  进程管理脚本不可用，尝试直接启动..."
+    /usr/local/bin/openclaw gateway start &
+fi
+
+echo "🎉 OpenClaw恢复完成！"
+echo ""
+echo "📊 建议验证:"
+echo "  1. 运行: openclaw-proc status"
+echo "  2. 检查: netstat -tln | grep :18789"
+echo "  3. 测试: 发送Telegram消息"
+EOF
+chmod +x "$BACKUP_DIR/restore_enhanced.sh"
+
+# ==================== 8. 压缩备份 ====================
+if [ "$COMPRESS" = true ]; then
+    log "📦 创建压缩包..."
+    cd "$BACKUP_BASE"
+    tar -czf "openclaw_full_$TIMESTAMP.tar.gz" "openclaw_full_$TIMESTAMP"
+    COMPRESSED_SIZE=$(du -h "openclaw_full_$TIMESTAMP.tar.gz" | cut -f1)
+    log "✅ 压缩包已创建: openclaw_full_$TIMESTAMP.tar.gz ($COMPRESSED_SIZE)"
+    
+    # 清理原始目录
+    rm -rf "$BACKUP_DIR"
+    BACKUP_DIR="openclaw_full_$TIMESTAMP.tar.gz"
+fi
+
+# ==================== 9. 清理旧备份 ====================
+log "🧹 清理旧备份（保留最近7天）..."
+find "$BACKUP_BASE" -name "openclaw_full_*" -type d -mtime +7 -exec rm -rf {} \; 2>/dev/null || true
+find "$BACKUP_BASE" -name "openclaw_full_*.tar.gz" -type f -mtime +7 -delete 2>/dev/null || true
+find "$BACKUP_BASE" -name "openclaw_*.tar.gz" -type f -mtime +7 -delete 2>/dev/null || true
+
+# ==================== 10. 完成 ====================
+log "🎉 OpenClaw完整备份完成！"
+log "备份位置: $BACKUP_DIR"
+log ""
+log "🔧 恢复命令:"
+log "    cd $(dirname "$BACKUP_DIR") && ./restore_enhanced.sh"
+log ""
+log "📊 备份统计:"
+if [ "$COMPRESS" = false ]; then
+    du -sh "$BACKUP_DIR"
+    echo ""
+    echo "📁 目录结构:"
+    find "$BACKUP_DIR" -type f | head -20 | while read file; do
+        size=$(du -h "$file" 2>/dev/null | cut -f1)
+        echo "  $size  $(basename "$file")"
+    done
+else
+    ls -lh "$BACKUP_BASE/openclaw_full_$TIMESTAMP.tar.gz"
+fi
